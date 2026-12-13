@@ -1,0 +1,24 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.coverage
+htmlcov
+*.egg-info
+.env
+.env.*
+!.env.example
+# Every gigabyte-scale derivative — see data/README.md.
+data/*
+!data/fixtures/
+!data/fixtures/**
+!data/knowledge_base/
+!data/knowledge_base/**
+# Legacy scripts and local tooling, not part of the current pipeline
+legacy/
+frontend/node_modules/
+.turbo/
