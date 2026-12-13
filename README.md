@@ -1,148 +1,227 @@
-# Privacy Caption Generation
+# Privacy Elements Generation
 
-**Explaining what an Android app does with your personal data, derived from the app's own code.**
+Explaining what an Android app does with personal data using evidence from its APK.
 
-Privacy policies are written by hand, and they often disagree with what the app actually does. This project generates privacy captions directly from an Android APK. It statically analyzes the app, builds a graph of how personal data moves through the code, and classifies every data flow by *what* the app does with the data and *why*. A large language model then writes a short, plain-English caption grounded in those labels. What is new is the classification step in the middle: a graph neural network labels each flow on the PAcT privacy taxonomy *before* any text is generated, so the caption is constrained by evidence from the code, not only by the model's reading of a snippet. The system aims to produce privacy captions aligned with GDPR and CCPA disclosure requirements and to present them as a Privacy Nutrition Facts label.
+This project statically analyzes Android applications and converts privacy-relevant findings into captions, nutrition labels, and draft policy disclosures. Its central research question is whether classifying what an app does with personal data and why, before generating text, produces better-grounded captions than prompting an LLM with code alone. A graph neural network predicts Privacy Action Taxonomy (PAcT) labels; an LLM receives those predictions and the underlying evidence. The labels can be evaluated or corrected independently of the caption.
 
-```mermaid
-flowchart LR
-    APK([Android APK]) --> APG[App Property Graph] --> PPG[Privacy Property Graph] --> FLOWS[Per-flow slices] --> GNN[PAcT classifier] --> LLM[Grounded LLM caption] --> LABEL([Privacy Nutrition Facts])
-```
+The project targets Google Play Data Safety, Apple App Store privacy labels, and selected GDPR and CCPA/CPRA disclosure concepts. These mappings support review; they do not establish compliance.
 
-## Motivation
+## Motivation and contributions
 
-- **Policies drift from code.** Privacy policies and app-store data-safety forms are self-reported. Nothing in the developer workflow ties a sentence like "we share your location with advertisers" to the line of code that does it.
-- **Code-to-caption generators see too little.** PriGen [2] translates permission-requiring code segments into captions with a code2seq model [5], which reads a method as a bag of AST paths and loses where data goes after it leaves the method. PCapGen [3] gives an LLM larger extracted code context, but the model still has to infer from raw code both what kind of data handling it is looking at and what it is for.
-- **The answer to "why" is usually not in one method.** Whether a location read serves maps, analytics or advertising depends on the sink the data reaches and on the SDK that owns that sink. That information lives in the data-flow and call structure across the app, which is exactly what a graph captures.
+- **Traceable findings.** Pair a Permission Requiring Code Segment (PRCS) with a correlated Privacy Property Graph (PPG) to connect a code-level operation to sources, sinks, components, SDKs, and data-flow evidence.
+- **Classification before generation.** PriGen [2] translates permission-requiring code into captions; PCapGen [3] prompts an LLM with extracted code context. This project tests whether adding explicit graph-predicted practice and purpose labels improves captioning on unseen apps.
+- **One evidence base, multiple outputs.** Generate per-flow captions and aggregate supported claims into reviewable nutrition labels and draft notices without assuming different disclosure schemas are interchangeable.
 
-## Contribution
+## Privacy elements
 
-1. **A Privacy Property Graph for Android.** Four program graphs are extracted from the APK with Androguard: the abstract syntax tree (AST), method call graph (MCG), interprocedural control-flow graph (ICFG) and data-dependence graph (DDG). They are merged into one App Property Graph. On top of it, a privacy overlay marks personal-data sources (from the SuSi catalog [6] plus a curated public-API list), sinks (network, storage, logging, IPC, serialization), interprocedural taint flows with per-edge provenance, Android permissions, third-party SDKs, and LINDDUN threat categories. The name follows Kunz et al.'s Privacy Property Graph [4], which targets source-level privacy threat modeling. This project builds its graph for compiled Android apps and uses it as model input.
-2. **PAcT classification before captioning.** Every source-to-sink flow is sliced into a Privacy-Relevant Code Slice (PRCS) subgraph. A relation-aware graph convolutional network (RGCN) with two multi-label heads classifies each slice on the PAcT taxonomy [1]: *Practice* (what is done with the data) and *Purpose* (why).
-3. **Captions grounded in PAcT labels.** The LLM receives the Practice and Purpose labels, the personal-data type, the source and sink APIs and the taint path, and is instructed to make no claim outside that evidence. Feeding it the classifier's *predicted* labels for unseen apps is the central experimental condition. A grounding checker flags captions that mention data types, recipients or purposes not present in the evidence.
-4. **From captions to a disclosure.** Captions roll up into a per-app privacy notice mapped to GDPR and CCPA disclosure items, and into a Privacy Nutrition Facts label.
-
-**How this differs from PCapGen.** PCapGen extracts code context and asks an LLM to describe the privacy behavior directly. Here the LLM is downstream of an explicit, inspectable classification: the Practice and Purpose of each flow are decided by a model trained on graph structure, and they can be evaluated, audited or corrected independently of the generated text. The evaluation compares the two styles directly: a code-only caption condition against a condition that adds the classifier's predicted labels.
+| Element | Role |
+|---|---|
+| Permission Requiring Code Segment (PRCS) | Decompiled code context anchored to a permission-requiring call or operation. |
+| Privacy Property Graph (PPG) | Privacy-enriched program graph; the correlated slice traces evidence beyond the code segment. |
+| Privacy Action Taxonomy (PAcT) | Multi-label classification of practice and purpose. |
+| Privacy Data Practice Categories (PDPC) | Higher-level categories for organizing disclosures. |
+| Annotated Dataset of Privacy Actions (ADPAc) | Evidence-linked data-type, practice, and purpose annotations with provenance. The existing tooling uses the earlier name `ADPPG`. |
+| Privacy Caption (PCap) | Plain-English description of a privacy-relevant operation or flow. |
+| Privacy Nutrition Label (PNLb) | Structured per-app summary presented in the Privacy Nutrition Facts viewer. |
+| Privacy Policy | Draft notice or policy assembled from supported findings and developer-supplied information. |
 
 ## Pipeline
 
 ```mermaid
 flowchart TD
-    APK([Android APK<br/>AndroZoo or F-Droid]):::input --> DIS
+    APK(["Android APK<br/>Local file, AndroZoo, or F-Droid"]):::input
 
     subgraph S1["Static analysis"]
-        DIS["Disassembly<br/><i>Androguard</i>"]:::done --> APG["App Property Graph<br/><i>AST + MCG + ICFG + DDG, CSV</i>"]:::done
-        KB["Android privacy knowledge base<br/><i>SuSi sources/sinks, curated APIs,<br/>API-to-personal-info map, SDK catalog</i>"]:::done
-        APG --> PPG["Privacy Property Graph<br/><i>sources, sinks, taint, permissions,<br/>SDKs, LINDDUN threats</i>"]:::done
-        KB --> PPG
-        PPG -.-> NEO["Neo4j view<br/><i>optional</i>"]:::done
+        DIS["APK disassembly<br/><i>Androguard</i>"]:::done --> APG["App Property Graph<br/><i>AST + MCG + ICFG + DDG; CSV export</i>"]:::done
+        KB["Android privacy knowledge base<br/><i>SuSi, curated APIs, personal-data mappings, SDK catalog</i>"]:::done --> PPG
+        APG --> PPG["Privacy Property Graph<br/><i>Sources, sinks, taint, permissions, SDKs, LINDDUN</i>"]:::done
+        PPG -.-> NEO["Neo4j graph inspection<br/><i>Optional; Cypher queries</i>"]:::done
+        PPG --> EV["Per-flow evidence extraction<br/><i>Permission-requiring code context, correlated PPG slice, provenance</i>"]:::done
+        UPLOAD["Web-based APK ingestion"]:::planned -.-> DIS
     end
+    APK --> DIS
+    APK -.-> UPLOAD
 
-    PPG --> PRCS["PRCS: one subgraph per source-to-sink flow"]:::done
-
-    subgraph S2["Learning"]
-        PRCS --> DS["ADPPG dataset<br/><i>app-grouped, leakage-free splits</i>"]:::done
-        WEAK["Weak heuristic labels<br/><i>training signal</i>"]:::done --> DS
-        HUMAN["Human PAcT labels<br/><i>400-flow test set, 2 annotators</i>"]:::planned --> DS
-        DS --> RGCN["RGCN classifier<br/><i>Practice head + Purpose head</i>"]:::done
+    subgraph S2["Dataset and learning"]
+        WEAK["Weak heuristic labels"]:::done --> DS["Existing ADPPG dataset tooling<br/><i>App-grouped splits and annotation support</i>"]:::done
+        DS --> RGCN["ConVGNN baseline: RGCN<br/><i>Practice and Purpose heads</i>"]:::done --> PRED["Per-flow PAcT predictions"]:::done
+        DS -.-> ADPAC["Annotated Dataset of Privacy Actions<br/><i>ADPAc: data type, practice, purpose, provenance</i>"]:::planned
+        ICL["LLM-assisted annotation<br/><i>In-context learning on PRCS + PPG</i>"]:::planned -.-> ADPAC
+        ADPAC -.-> VAR["ConVGNN GRU and ConVGNN Attention"]:::planned
+        HUMAN["Human PAcT reference labels<br/><i>400 held-out flows; two annotators</i>"]:::planned
     end
+    EV --> DS
+    EV -.-> ICL
+    EV -.-> HUMAN
 
-    subgraph S3["Generation"]
-        RGCN --> PRED["Predicted-label export<br/><i>per-flow PAcT predictions</i>"]:::planned
-        DS --> CAP["LLM caption<br/><i>grounded in PAcT labels + evidence</i>"]:::done
-        PRED -.-> CAP
-        CAP --> GRD["Grounding check"]:::done
-        CAP --> POL["Privacy notice<br/><i>GDPR / CCPA mapping</i>"]:::done
-        POL --> NUT["Privacy Nutrition Facts<br/><i>static site + research web app</i>"]:::done
+    subgraph S3["Generation and disclosure"]
+        CAP["Privacy Caption (PCap)<br/><i>LLM receives predicted labels and code/graph evidence</i>"]:::done --> GRD["Grounding check<br/><i>Flag unsupported claims</i>"]:::done
+        GRD --> POL["Draft privacy notice and policy<br/><i>Existing GDPR and CCPA mappings</i>"]:::done
+        GRD --> NUT["Privacy Nutrition Label (PNLb)<br/><i>Privacy Nutrition Facts viewer</i>"]:::done
+        GRD -.-> MAP["Expanded disclosure mapping<br/><i>PDPC, Google Play, Apple, GDPR, CCPA/CPRA</i>"]:::planned
+        MAP -.-> CHECK["Cross-disclosure consistency checks"]:::planned
+        CHECK -.-> REVIEW["Developer review<br/><i>Approve, correct, or reject</i>"]:::planned
+        DIFF["APK version comparison"]:::planned -.-> REVIEW
     end
+    EV --> CAP
+    PRED --> CAP
+    EV -.-> MAP
+    EV -.-> DIFF
 
     subgraph S4["Evaluation"]
-        MATRIX["Experiment matrix<br/><i>2x2 feature ablation, baselines,<br/>4 caption conditions</i>"]:::planned
-        RATE["Blind expert caption rating"]:::planned
-        STUDY["Developer user study<br/><i>IRB</i>"]:::planned
+        MATRIX["Experiment matrix<br/><i>2×2 ablation, baselines, four caption conditions</i>"]:::done
+        MATRIX -.-> SCORE["Held-out classification evaluation"]:::planned
+        MATRIX -.-> RATE["Blind expert caption rating"]:::planned
+        STUDY["Developer user study<br/><i>Subject to IRB approval</i>"]:::planned
     end
     RGCN --> MATRIX
-    CAP --> RATE
+    CAP --> MATRIX
+    HUMAN -.-> SCORE
+    REVIEW -.-> STUDY
 
     classDef input fill:#1f2937,stroke:#60a5fa,color:#fff;
     classDef done fill:#064e3b,stroke:#34d399,color:#ecfdf5;
     classDef planned fill:#1f2937,stroke:#fbbf24,color:#fde68a,stroke-dasharray:5 3;
 ```
 
-Green boxes are implemented and run end to end. Dashed amber boxes are planned.
+Green boxes denote implemented components. Dashed amber boxes denote planned work or evaluation awaiting human reference data. The experiment matrix is implemented; human-reference results are pending.
 
-## PAcT taxonomy
+### 1. Ingest and analyze the APK
 
-Both heads are multi-label: one flow can be, for example, both *Collecting* and *Sharing*, for both *Functionality* and *Analytics*. Label definitions follow Jain et al. [1].
+The command-line pipeline accepts an APK or a prebuilt App Property Graph (APG). The expanded ingestion design inventories decompiled code, `AndroidManifest.xml`, permissions, components, resources, third-party libraries, configuration, endpoint candidates, and network-security settings. The current research website is read-only; APK upload is planned.
 
-| Head | Label | Meaning |
+### 2. Build the App Property Graph
+
+The APG combines an abstract syntax tree (AST), method call graph (MCG), interprocedural control-flow graph (ICFG), and data-dependence graph (DDG). CSV exports support reproducible runs; the optional Neo4j integration supports graph inspection and Cypher queries.
+
+### 3. Extract the PRCS and correlated PPG
+
+The PPG overlays the APG with sensitive sources and sinks, permissions, SDK attribution, taint paths, and provenance. SuSi [6] and curated Android API mappings identify source and sink candidates. Cypher queries, graph traversal, and static taint tracking help select relevant evidence. LINDDUN categories support privacy threat review; they do not establish a flow's purpose. If no permission-requiring anchor is identified, record that explicitly rather than inventing a PRCS.
+
+### 4. Classify and map privacy practices
+
+The current RGCN predicts PAcT practice and purpose. The expanded Graph2Seq design maps evidence-linked classifications to PDPC, Google Play Data Safety, Apple privacy labels, and selected GDPR and CCPA/CPRA concepts. These are separate schemas: a network sink does not by itself establish third-party sharing, sale, or advertising.
+
+### 5. Annotate ADPAc
+
+The proposed in-context learning workflow prompts an LLM with a JSON record containing decompiled code keyed by class file name, the PRCS anchor, the correlated PPG, and evidence tags. The annotator identifies the personal information, permission-requiring API, practice, purpose, and evidence for each label. Track heuristic, LLM, human, and predicted labels separately. Preserve the prompt version and model identifier. Use `Other` for a supported label outside the taxonomy and `unknown` as an evidence status when no label is justified. Keep versions of the same app in the same split.
+
+### 6. Train and compare models
+
+| Model | Role |
+|---|---|
+| `ConVGNN` | Implemented relational graph convolutional network (RGCN) with multi-label Practice and Purpose heads. |
+| `ConVGNN GRU` | Proposed gated recurrent unit (GRU) variant for ordered evidence such as data-flow paths. |
+| `ConVGNN Attention` | Proposed attention variant for graph or path context, classification, and label-conditioned caption decoding. |
+
+Inputs are PRCS text or tokens and the correlated PPG represented by nodes and typed edges. Reference captions and labels can supervise or evaluate the decoder, but must not be used as classifier inputs on held-out apps. If earlier-stage drafts are used as inputs in a separate experiment, generate them from inference-time evidence and report that condition separately.
+
+### 7. Generate and validate disclosures
+
+Give the caption generator the predicted practice and purpose, available data-type tags, APIs, and taint path. Flag unsupported claims about data, recipients, or purposes. Aggregate supported findings into labels and draft notices. The planned consistency checks compare APK findings with the privacy policy, store disclosures, and developer documentation. Record unresolved topics rather than guessing; legal bases, retention periods, deletion procedures, and server-side behavior may require evidence beyond the APK.
+
+### 8. Review and maintain disclosures
+
+The planned developer workflow supports approval, correction, and rejection before publication. APK version comparison flags changes to sources, sinks, SDKs, endpoints, or supported practices and retains the evidence behind each decision.
+
+## Taxonomies
+
+### PAcT: practice and purpose
+
+Both dimensions are multi-label. Assign multiple labels only when each has evidence.
+
+| Dimension | Label | Working definition |
 |---|---|---|
-| **Practice** (what) | Processing | The app uses the personal data on the device. |
-| | Collecting | The app reads or gathers the personal data. |
-| | Sharing | The personal data leaves the app, to a server, third party or other component. |
-| | Other | A practice not covered above. |
-| **Purpose** (why) | Functionality | Needed for a feature the user asked for. |
-| | Advertisement | Used for ads or ad targeting. |
-| | Analytics | Used for usage measurement or analytics. |
-| | Other | A purpose not covered above. |
+| Practice | Processing | Uses or transforms personal data on the device. |
+| Practice | Collecting | Reads or gathers personal data. |
+| Practice | Sharing | Transfers personal data to a server, third party, or another component. Record the recipient and boundary separately. |
+| Practice | Other | Supported practice outside the listed classes. |
+| Purpose | Functionality | Supports an app feature. |
+| Purpose | Advertisement | Supports advertising or ad targeting. |
+| Purpose | Analytics | Supports usage measurement or analytics. |
+| Purpose | Other | Supported purpose outside the listed classes. |
+
+### PDPC: disclosure categories
+
+1. First-Party Collection/Use
+2. Third-Party Sharing/Collection
+3. User Access, Edit and Deletion
+4. Data Retention
+5. Data Security
+6. International & Specific Audiences
+7. Do Not Track
+8. Policy Change
+9. User Choice/Control
+10. Introductory/Generic
+11. Practice Not Covered
+12. Privacy Contact Information
+
+### Personal-data types
+
+| Category | Examples |
+|---|---|
+| Personally Identifying Information | Name, email, phone number, address, account or device identifier |
+| Financial Information | Payment method, card or bank details, CVV, salary, employer, asset value |
+| Medical Information | Heart rate, blood pressure, steps, medical records |
+| Location Information | Town, city, country, latitude, longitude |
+| Demographic Information | Religion, gender, race, sexuality, age, ethnicity |
+| Contacts | Contact names, records, counts |
+| User Media and Messages | Emails, texts, photos, video, audio, user-generated content |
+| History | Search, browsing, or in-app history |
+| App Analytics | Launches, taps, clicks, scrolls, saved places, advertising data |
+| Diagnostics | Crash logs, launch time, energy use |
+| Other Data | Supported type outside the listed classes |
 
 ## Repository map
 
-| Path | What it does | Status |
-|---|---|---|
-| [`adapters/`](adapters/) | APK to APG CSVs with Androguard (`run_apg_csv`); APK fetchers for F-Droid (no key) and AndroZoo (API key) | working |
-| [`stage4_ppg/`](stage4_ppg/) | Privacy Property Graph builder: source/sink catalogs, taint propagation, per-node `what_it_does` text, optional Neo4j loader and Cypher query runner | working |
-| [`step2_prcs/`](step2_prcs/) | Slices one PRCS subgraph per source-to-sink flow, with full provenance | working |
-| [`step2_dataset/`](step2_dataset/) | ADPPG dataset: weak labeler, app-grouped splits, annotation sheets and ingest | working |
-| [`step2_convgnn/`](step2_convgnn/) | PyTorch Geometric RGCN with Practice and Purpose heads; training and APG-vs-PPG ablation | working |
-| [`step3_caption/`](step3_caption/) | Caption generation (offline mock or Anthropic/OpenAI), evidence conditions, grounding checker, untrained code2seq-style placeholder baseline | working |
-| [`step3_policy/`](step3_policy/) | Privacy notice and policy assembly with a GDPR/CCPA mapping | working |
-| [`step4_app/`](step4_app/) | Privacy Nutrition Facts labels and a static viewer site | working |
-| [`webapi/`](webapi/), [`frontend/`](frontend/) | Read-only FastAPI research API and React + Vite front end (see [WEBSITE.md](WEBSITE.md)) | working |
-| [`step4_eval/`](step4_eval/) | Classification metrics, text metrics, grounding and LLM-judge harness | partial: human reference data pending |
-| [`step4_userstudy/`](step4_userstudy/) | Blind rating packet and ratings ingest | partial: blinding fixes and statistical tests planned |
-| [`pplib/`](pplib/) | Shared schema, PAcT label schema, experiment manifests, the experiment matrix and its runner, test-set lock | working |
-| [`pipeline/`](pipeline/) | One command per APK (`run_pipeline`) or per corpus (`run_corpus`) | working |
-| [`configs/`](configs/) | Editable YAML for the knowledge base, taint, model, LLM, weak labels, GDPR/CCPA map; Cypher library and Neo4j styling | working |
-| [`data/knowledge_base/`](data/knowledge_base/) | SuSi source/sink lists and the API-to-personal-information table | working |
-| [`data/fixtures/`](data/fixtures/) | Synthetic APG fixtures so the full pipeline and tests run without any APK | working |
-| [`research/`](research/) | Design documents: schemas, knowledge base, taint traversal, dataset, model, evaluation plan, limitations | working |
-| [`legacy/`](legacy/) | Earlier standalone scripts and working notes, kept for reference | archived |
+| Path | Purpose |
+|---|---|
+| [`adapters/`](adapters/) | Androguard APK-to-APG CSV adapter and F-Droid/AndroZoo fetchers |
+| [`stage4_ppg/`](stage4_ppg/) | PPG builder, source/sink catalogs, taint propagation, Neo4j loader, Cypher runner |
+| [`step2_prcs/`](step2_prcs/) | Per-flow graph slicing with provenance |
+| [`step2_dataset/`](step2_dataset/) | Existing ADPPG weak labels, splits, annotation sheets, and ingest |
+| [`step2_convgnn/`](step2_convgnn/) | PyTorch Geometric RGCN and graph-feature ablations |
+| [`step3_caption/`](step3_caption/) | Caption providers, evidence conditions, and grounding checks |
+| [`step3_policy/`](step3_policy/) | Draft notices and GDPR/CCPA mappings |
+| [`step4_app/`](step4_app/) | Nutrition Facts labels and static viewer |
+| [`webapi/`](webapi/), [`frontend/`](frontend/) | Read-only FastAPI and React/Vite research site |
+| [`step4_eval/`](step4_eval/), [`step4_userstudy/`](step4_userstudy/) | Metrics, blind-rating packets, and ratings ingest |
+| [`pplib/`](pplib/), [`pipeline/`](pipeline/) | Shared schemas, experiment manifests, and runners |
+| [`configs/`](configs/) | YAML configuration, Cypher queries, and Neo4j styling |
+| [`data/knowledge_base/`](data/knowledge_base/), [`data/fixtures/`](data/fixtures/) | Privacy mappings and synthetic fixtures |
+| [`research/`](research/), [`legacy/`](legacy/) | Design documents and archived scripts |
 
 ## Setup and reproduction
 
-Requires **Python 3.14**. Node.js 20+ is needed only for the web front end.
+Requires Python 3.14. Node.js 20+ is only needed for the web front end.
 
 ```bash
 git clone https://github.com/navong-umd/Privacy-Caption-Generation-Project.git
 cd Privacy-Caption-Generation-Project
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt                     # core pipeline + pytest
-cp .env.example .env                                    # fill in only the keys you need
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env
 ```
 
-Optional extras: `requirements-apk.txt` (Androguard, for real APKs), `requirements-llm.txt` (Anthropic/OpenAI captions), `requirements-neo4j.txt` (Neo4j driver), `requirements-web.txt` (research web app).
-
-### 1. Run the whole pipeline on the synthetic fixture (no APK, no network, no keys)
+### Run the synthetic fixture
 
 ```bash
 python -m pytest tests/ -q
 python -m pipeline.run_pipeline --apg data/fixtures/synthetic_apg_large --out data/run
 ```
 
-`data/run/` then holds every stage's output: `apg/`, `ppg/`, `prcs/`, `dataset/`, `convgnn/`, `captions/`, `policy/`, `eval/` and the Nutrition Facts site in `app/index.html`. Everything computed on fixture or heuristic labels carries a banner saying so.
+The fixture requires no APK, network access, or key after installation. Outputs include `apg/`, `ppg/`, `prcs/`, `dataset/`, `convgnn/`, `captions/`, `policy/`, `eval/`, and `app/index.html` under `data/run/`. Fixture and heuristic outputs are not human-validated results.
 
-### 2. Run it on a real APK
-
-APKs are never committed. Fetch open-source apps from F-Droid without a key:
+### Analyze real APKs
 
 ```bash
 pip install -r requirements-apk.txt
 python -m adapters.fetch_fdroid --packages "org.connectbot" --out data/corpus
-python -m pipeline.run_pipeline --apk data/corpus/<downloaded>.apk --out data/run_real
+python -m pipeline.run_pipeline --apk "data/corpus/<downloaded>.apk" --out data/run_real
 ```
 
-For AndroZoo, request an API key at https://androzoo.uni.lu/access, put it in `.env` as `ANDRO_ZOO_KEY`, then:
+Replace `<downloaded>` with the fetched filename stem. For AndroZoo, follow its [access conditions](https://androzoo.uni.lu/access) and set `ANDRO_ZOO_KEY` in `.env`. Keep API keys and APKs out of version control.
 
 ```bash
 python -m adapters.fetch_androzoo --download-index data/androzoo/latest.csv.gz
@@ -150,82 +229,86 @@ python -m adapters.fetch_androzoo --index data/androzoo/latest.csv.gz --packages
 python -m pipeline.run_corpus --apks data/corpus_az --out data/corpus_run --precision
 ```
 
-`run_corpus` processes each APK in memory and builds one dataset with splits grouped by app, so no app appears in both training and test data.
+Replace `com.example.app` with the package under study. The corpus runner builds app-grouped dataset splits.
 
-### 3. Real LLM captions
+### Generate hosted LLM captions
 
-The default caption provider is an offline deterministic template. To use a real model, add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` to `.env` and cap the number of calls:
+The default provider uses an offline template. For a hosted provider, set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and confirm your data-handling rules permit sending decompiled code to the provider.
 
 ```bash
 pip install -r requirements-llm.txt
-python -m step3_caption.generate --dataset data/run/dataset --out data/run/captions_llm \
-    --provider anthropic --limit 20
+python -m step3_caption.generate --dataset data/run/dataset --out data/run/captions_llm --provider anthropic --limit 20
 ```
 
-### 4. View the Privacy Property Graph in Neo4j (optional)
+For predicted-label experiments, select the corresponding experiment configuration and verify the label source in the manifest.
+
+### Inspect the graph in Neo4j
+
+Set `NEO4J_PASSWORD` in `.env` and substitute the same value for `YOUR_PASSWORD` below. Run the Python commands in a second terminal.
 
 ```bash
-docker run --rm -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 -e NEO4J_AUTH=neo4j/<your NEO4J_PASSWORD> neo4j:5.26
+docker run --rm -p 127.0.0.1:7474:7474 -p 127.0.0.1:7687:7687 -e 'NEO4J_AUTH=neo4j/YOUR_PASSWORD' neo4j:5.26
+```
+
+```bash
 pip install -r requirements-neo4j.txt
 python -m stage4_ppg.build_ppg --apg data/fixtures/synthetic_apg_large --out data/ppg --neo4j
 python -m stage4_ppg.cypher_runner --list
 ```
 
-Choose your own password, put it in `.env` as `NEO4J_PASSWORD`, and use the same one in the command above; the ports are bound to localhost only. [DISPLAY.md](DISPLAY.md) covers styling and the Cypher query library.
+See [DISPLAY.md](DISPLAY.md) for styling and queries.
 
-### 5. Privacy Nutrition Facts and the research web app
+### Build the Privacy Nutrition Facts viewer
 
 ```bash
 python -m step4_app.build_app --dataset data/run/dataset --captions data/run/captions --out data/run/app
 ```
 
-The FastAPI + React research site is described in [WEBSITE.md](WEBSITE.md).
+See [WEBSITE.md](WEBSITE.md) for the read-only research site.
 
-## Evaluation
+## Evaluation plan
 
-The evaluation methodology is fixed in the repository. **Results are pending** until the human annotation step is complete; no numbers are reported here.
+Results are pending the locked human test set. Weak and LLM labels are not treated as human references.
 
-- **Human annotation.** 400 flows from a held-out app form the test set. Two annotators label 100 of them independently, and agreement is reported as Cohen's kappa per label and per head; each annotator then labels 150 more, and disagreements are adjudicated. A 20-flow calibration round, drawn from outside the test set, comes first. Training continues to use weak heuristic labels.
-- **Classification.** Per-label precision, recall and F1, plus micro and macro F1 per head. Four RGCN configurations form a 2x2 ablation (with and without the privacy overlay, with and without code tokens). Each is trained with 5 seeds and reported with 95% intervals and a paired bootstrap against the full model. Rule-based and TF-IDF classifiers are the baselines.
-- **Captions.** Four conditions on a fixed 60-flow sample: code only (PCapGen-style input), code plus APIs, code plus taint path, and code plus taint path plus the RGCN's predicted labels. Two expert raters score accuracy, completeness and clarity blind to condition and pick the best caption per flow. A grounding checker reports the hallucination rate per condition.
-- **Developer study.** A blind comparison with developers is planned after IRB approval.
-- **Provenance.** Every reported number will come from an experiment manifest under `experiments/` that records the locked test set, configuration digest, seed and code version. Labels produced by an LLM are tracked as a separate label source and never counted as human labels.
+- **Human annotation.** Target 400 flows from a held-out app. Two annotators label the same 100 flows, then each labels 150 additional flows. Calibrate on 20 flows outside the test set. Report Cohen's kappa before adjudication. A single-app test does not measure cross-app generalization.
+- **Classification.** Report per-label precision, recall, and F1, plus micro and macro F1 per head. Run a 2×2 ablation of privacy overlay and code tokens with five seeds, 95% intervals, and a paired bootstrap comparison against the full model. Compare with rule-based and TF-IDF baselines.
+- **Captioning.** Compare four conditions on 60 flows: code only; code plus APIs; code plus taint path; and code plus taint path plus predicted labels. Two blinded experts rate accuracy, completeness, and clarity. Report unsupported claims separately from omissions.
+- **Disclosure validation.** Test evidence links, platform mappings, and reviewer-confirmed APK-version alerts once the expanded workflow is available.
+- **Provenance.** Record the locked test set, label source, prompt or configuration version, seed, and code revision in experiment manifests. A developer study is planned subject to IRB approval.
 
-## Related work
+## Limitations
 
-1. V. Jain et al. *PAcT: Detecting and Classifying Privacy Behavior of Android Applications.* ACM WiSec 2022, pp. 104-118. <!-- TODO(Ali): confirm citation (full author list) -->
-2. V. Jain, S. D. Gupta, S. Ghanavati, S. T. Peddinti. *PriGen: Towards Automated Translation of Android Applications' Code to Privacy Captions.* RCIS 2021. arXiv:2305.06509.
-3. V. Jain, S. Ghanavati, S. T. Peddinti, C. McMillan. *Automated Generation of Accurate Privacy Captions From Android Source Code Using Large Language Models* (PCapGen). arXiv:2601.06276, 2026. <!-- TODO(Ali): confirm ICSE 2026 venue -->
-4. I. Kunz, K. Weiss, A. Schneider, C. Banse. *Privacy Property Graph: Towards Automated Privacy Threat Modeling via Static Graph-based Analysis.* PoPETs 2023(2):171-187.
-5. U. Alon, S. Brody, O. Levy, E. Yahav. *code2seq: Generating Sequences from Structured Representations of Code.* ICLR 2019.
-6. S. Rasthofer, S. Arzt, E. Bodden. *A Machine-learning Approach for Classifying and Categorizing Android Sources and Sinks.* NDSS 2014.
-7. M. Schlichtkrull, T. Kipf, P. Bloem, R. van den Berg, I. Titov, M. Welling. *Modeling Relational Data with Graph Convolutional Networks.* ESWC 2018.
-
-## Team
-
-- **Sambathchatovong Na** ([@navong-umd](https://github.com/navong-umd)): project lead; original static-analysis and document-analysis modules.
-- **Ali Ferris**: research assistant; Privacy Property Graph, PRCS dataset, RGCN classifier, caption and policy generation, evaluation tooling, research web app.
-
-<!-- TODO(Ali): PI and lab name -->
+Static analysis identifies possible behavior, not whether a path ran in a particular session. Runtime configuration, reflection, native code, dynamic loading, SDK behavior, and server-side processing can leave gaps. A permission does not prove collection, and an endpoint or SDK name does not establish purpose. Missing evidence is not proof that an app does not collect, share, or retain data.
 
 ## Status and roadmap
 
-| Stage | Status |
+| Component | Status |
 |---|---|
-| APK disassembly and App Property Graph | implemented |
-| Privacy Property Graph with taint, permissions, SDKs, LINDDUN | implemented |
-| PRCS slicing and ADPPG dataset with app-grouped splits | implemented |
-| RGCN PAcT classifier (weak-label training) | implemented |
-| LLM captions, grounding check, GDPR/CCPA notice | implemented |
-| Privacy Nutrition Facts site and research web app | implemented |
-| Label provenance (human vs LLM vs weak) and annotation kit | in progress |
-| Captions conditioned on the RGCN's predicted labels | implemented |
-| Human PAcT annotation, 400 flows, two annotators | planned |
-| Experiment matrix with seeds, intervals and baselines | implemented, awaits the locked human test split |
-| Blind expert caption rating | planned |
-| Public web deployment and GitHub Pages site | planned |
-| IRB developer study | planned |
+| APK adapter, APG, privacy overlay, flow slicing, optional Neo4j | Implemented |
+| ADPPG weak-label tooling and app-grouped splits | Implemented |
+| RGCN, predicted-label captioning, and grounding checks | Implemented |
+| Draft GDPR/CCPA notice, Nutrition Facts viewer, read-only research site | Implemented |
+| Experiment matrix | Implemented; human-reference results pending |
+| Expanded ADPAc schema, ICL annotation, and label provenance | Proposed extension |
+| GRU and attention variants, expanded data-type and PDPC outputs | Planned |
+| Web APK upload, cross-disclosure checks, developer review, APK diffs | Planned |
+| Human test labels, blind expert ratings, developer study | Planned; developer study subject to IRB approval |
+
+## Related work
+
+1. Jain et al. *PAcT: Detecting and Classifying Privacy Behavior of Android Applications.* ACM WiSec, 2022.
+2. Jain et al. *PriGen: Towards Automated Translation of Android Applications' Code to Privacy Captions.* RCIS, 2021. arXiv:2305.06509.
+3. Jain et al. *Automated Generation of Accurate Privacy Captions From Android Source Code Using Large Language Models* (PCapGen). arXiv:2601.06276.
+4. Kunz et al. *Privacy Property Graph: Towards Automated Privacy Threat Modeling via Static Graph-based Analysis.* PoPETs, 2023.
+5. Alon et al. *code2seq: Generating Sequences from Structured Representations of Code.* ICLR, 2019.
+6. Rasthofer et al. *A Machine-learning Approach for Classifying and Categorizing Android Sources and Sinks.* NDSS, 2014.
+7. Schlichtkrull et al. *Modeling Relational Data with Graph Convolutional Networks.* ESWC, 2018.
+
+## Team
+
+- [Sambathchatovong Na](https://github.com/navong-umd) — Project lead; original static-analysis and document-analysis modules.
+- Ali Ferris — Research assistant; PPG, PRCS dataset, RGCN classifier, generation, evaluation tooling, and research web app.
 
 ## License
 
-Code is released under the [MIT License](LICENSE). Third-party data and attributions are listed in [NOTICE.md](NOTICE.md).
+Code is released under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for third-party data and attributions.
