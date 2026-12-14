@@ -387,7 +387,7 @@ Static analysis identifies possible behavior, not whether a path ran in a partic
 ## Team
 
 - [Sambathchatovong Na](https://github.com/navong-umd) — Project lead; original static-analysis and document-analysis modules.
-- Ali Ferris — Research assistant; PPG, PRCS dataset, RGCN classifier, generation, evaluation tooling, and research web app.
+- SD Team — Research assistant; PPG, PRCS dataset, RGCN classifier, generation, evaluation tooling, and research web app.
 
 ## License
 
