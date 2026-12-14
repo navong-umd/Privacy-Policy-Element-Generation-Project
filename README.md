@@ -29,7 +29,7 @@ The project targets Google Play Data Safety, Apple App Store privacy labels, and
 
 ```mermaid
 flowchart TD
-    APK(["Android APK<br/>Local file, AndroZoo, or F-Droid"]):::input
+    APK(["Android APK<br/>Local file, AndroZoo"]):::input
 
     subgraph S1["Static analysis"]
         DIS["APK disassembly<br/><i>Androguard</i>"]:::done --> APG["App Property Graph<br/><i>AST + MCG + ICFG + DDG; CSV export</i>"]:::done
