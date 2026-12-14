@@ -55,7 +55,7 @@ flowchart TD
     EV -.-> HUMAN
 
     subgraph S3["Generation and disclosure"]
-        CAP["Privacy Caption (PCap)<br/><i>LLM receives predicted labels and code/graph evidence</i>"]:::done --> GRD["Grounding check<br/><i>Flag unsupported claims</i>"]:::done
+        CAP["Privacy Element Generation <br/><i>NMT Model (Privacy Caption)/ Classification Model (Privacy Nutrition Labels): Models receives predicted labels and code/graph evidence</i>"]:::done --> GRD["Grounding check<br/><i>Flag unsupported claims</i>"]:::done
         GRD --> POL["Draft privacy notice and policy<br/><i>Existing GDPR and CCPA mappings</i>"]:::done
         GRD --> NUT["Privacy Nutrition Label (PNLb)<br/><i>Privacy Nutrition Facts viewer</i>"]:::done
         GRD -.-> MAP["Expanded disclosure mapping<br/><i>PDPC, Google Play, Apple, GDPR, CCPA/CPRA</i>"]:::planned
