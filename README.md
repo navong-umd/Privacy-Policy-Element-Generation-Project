@@ -8,9 +8,13 @@ The project targets Google Play Data Safety, Apple App Store privacy labels, and
 
 ## Motivation and contributions
 
-- **Traceable findings.** Pair a Permission Requiring Code Segment (PRCS) with a correlated Privacy Property Graph (PPG) to connect a code-level operation to sources, sinks, components, SDKs, and data-flow evidence.
-- **Classification before generation.** PriGen [2] translates permission-requiring code into captions; PCapGen [3] prompts an LLM with extracted code context. This project tests whether adding explicit graph-predicted practice and purpose labels improves captioning on unseen apps.
-- **One evidence base, multiple outputs.** Generate per-flow captions and aggregate supported claims into reviewable nutrition labels and draft notices without assuming different disclosure schemas are interchangeable.
+A permission-requiring code segment (PRCS) can show that an Android app accesses personal data, but the snippet may not show where that data goes or why it is used. PriGen [2] translates permission-requiring code into privacy captions, and PCapGen [3] prompts an LLM with extracted code context. This project asks whether adding privacy-specific graph evidence and classifying events before generating text produces captions with fewer unsupported claims on unseen apps.
+
+LeClair et al. [8] provide the architectural starting point for caption generation. Their model encodes source tokens with a GRU and the abstract syntax tree (AST) with a convolutional graph network, then uses separate attention over the two representations to generate method summaries. Evaluated on a dataset of 2.1 million Java method–comment pairs, their best-performing variant reported a 4.6% relative improvement in aggregate BLEU over the closest graph-based baseline. That result supports testing separate code and graph encoders; it does not establish that the approach yields accurate Android privacy disclosures.
+
+- **Stage A: Evidence-linked event classification.** Pair each PRCS with its correlated Privacy Property Graph (PPG) slice, including call and data-flow edges where available. Fuse the PRCS and graph representations to predict PAcT Practice, PAcT Purpose, PDPC, and Privacy Data Type. Store the supported facts and their evidence IDs in an event record that can be reviewed independently of the caption.
+- **Stage B: Event-conditioned privacy captioning.** Adapt LeClair et al.’s dual-attention ConvGNN–GRU design by replacing the AST-only graph input with the PPG slice and conditioning the decoder on one selected event. Validate caption claims against the event record. Omit unsupported purposes, recipients, or conditions rather than inferring them from a permission or an attention weight.
+- **Evaluate factual grounding, not just wording.** Compare PRCS-only, AST-based, and typed-PPG variants and test event conditioning separately. Measure supported-fact coverage, unsupported claims, and claim-to-evidence traceability. Aggregate supported findings into reviewable nutrition labels and draft notices without assuming different disclosure schemas are interchangeable.
 
 ## Privacy elements
 
@@ -382,7 +386,7 @@ Static analysis identifies possible behavior, not whether a path ran in a partic
 6. Rasthofer et al. *A Machine-learning Approach for Classifying and Categorizing Android Sources and Sinks.* NDSS, 2014.
 7. Schlichtkrull et al. *Modeling Relational Data with Graph Convolutional Networks.* ESWC, 2018.
 
-8. LeClair et al. *Improved Code Summarization via a Graph Neural Network.* ICPC, 2020. DOI: 10.1145/3387904.3389268.
+8. Alexander LeClair, Sakib Haque, Lingfei Wu, and Collin McMillan. 2020. *Improved Code Summarization via a Graph Neural Network*. ICPC 2020, pp. 184–195. https://doi.org/10.1145/3387904.3389268
 
 ## Team
 
