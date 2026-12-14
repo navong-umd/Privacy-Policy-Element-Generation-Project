@@ -2,7 +2,7 @@
 
 Explaining what an Android app does with personal data using evidence from its APK.
 
-This project statically analyzes Android applications and converts privacy-relevant findings into captions, nutrition labels, and draft policy disclosures. Its central research question is whether classifying what an app does with personal data and why, before generating text, produces better-grounded captions than prompting an LLM with code alone. A graph neural network predicts Privacy Action Taxonomy (PAcT) labels; an LLM receives those predictions and the underlying evidence. The labels can be evaluated or corrected independently of the caption.
+This project statically analyzes Android applications and converts privacy-relevant findings into captions, nutrition labels, and draft policy disclosures. Its central research question is whether classifying what an app does with personal data and why, before generating text, produces better-grounded captions than prompting an LLM with code alone. The implemented R-GCN and template/LLM caption providers serve as baselines. The proposed architecture fuses PRCS text and PPG structure for four-task event classification, then uses a dual-attention ConvGNN–GRU decoder to verbalize supported event facts. Event annotations can be evaluated or corrected independently of captions.
 
 The project targets Google Play Data Safety, Apple App Store privacy labels, and selected GDPR and CCPA/CPRA disclosure concepts. These mappings support review; they do not establish compliance.
 
@@ -18,73 +18,68 @@ The project targets Google Play Data Safety, Apple App Store privacy labels, and
 |---|---|
 | Permission Requiring Code Segment (PRCS) | Decompiled code context anchored to a permission-requiring call or operation. |
 | Privacy Property Graph (PPG) | Privacy-enriched program graph; the correlated slice traces evidence beyond the code segment. |
-| Privacy Action Taxonomy (PAcT) | Multi-label classification of practice and purpose. |
+| Privacy Action Taxonomy (PAcT) | Practice and purpose classification; one practice per atomic event and potentially multiple supported purposes in the proposed model. |
 | Privacy Data Practice Categories (PDPC) | Higher-level categories for organizing disclosures. |
-| Annotated Dataset of Privacy Actions (ADPAc) | Evidence-linked data-type, practice, and purpose annotations with provenance. The existing tooling uses the earlier name `ADPPG`. |
+| Annotated Dataset of Privacy Actions (ADPAc) | Evidence-linked practice, purpose, PDPC, and data-type annotations with provenance. The existing tooling uses the earlier name `ADPPG`. |
 | Privacy Caption (PCap) | Plain-English description of a privacy-relevant operation or flow. |
 | Privacy Nutrition Label (PNLb) | Structured per-app summary presented in the Privacy Nutrition Facts viewer. |
 | Privacy Policy | Draft notice or policy assembled from supported findings and developer-supplied information. |
 
 ## Pipeline
 
+The main pipeline feeds a shared PRCS–PPG JSON record into two proposed learning stages. The classifier produces an evidence-linked event record. The captioner receives both the original JSON and one selected event record. Existing R-GCN and template/LLM providers remain separate baselines.
+
 ```mermaid
 flowchart TD
-    APK(["Android APK<br/>Local file, AndroZoo"]):::input
+    APK(["Android APK or prebuilt APG"]) --> APG["APK disassembly and App Property Graph"]
+    APG --> PPG["Privacy Property Graph: sources, sinks, permissions, SDKs, taint"]
+    PPG --> JSON["Shared JSON: PRCS text + PPG nodes + edge matrix"]
 
-    subgraph S1["Static analysis"]
-        DIS["APK disassembly<br/><i>Androguard</i>"]:::done --> APG["App Property Graph (APG)<br/><i>AST + MCG + ICFG + DDG; jSON/CSV export</i>"]:::done
-        KB["Android privacy knowledge base<br/><i>SuSi, curated Permission Requiring APIs, personal-data mappings, SDK catalog</i>"]:::done --> PPG
-        APG --> PPG["Privacy Property Graph (PPG)<br/><i>Sources, sinks, taint, permissions, SDKs, LINDDUN</i>"]:::done
-        PPG -.-> NEO["Neo4j graph inspection<br/><i>Optional; Cypher queries</i>"]:::done
-        PPG --> EV["Per-flow evidence extraction<br/><i>Permission-requiring code context, correlated PPG slice, provenance</i>"]:::done
-        UPLOAD["Web-based APK ingestion"]:::planned -.-> DIS
+    subgraph A["Stage A — Machine classification (proposed)"]
+        CODE["PRCS code encoder"] --> FUSE["Fuse PRCS and event-level graph representations"]
+        GRAPH["Typed PPG → R-GCN → event pooling"] --> FUSE
+        CAND["Candidate events from anchors and evidence paths"] --> GRAPH
+        FUSE --> HEADS["Four heads: PAcT Practice · PAcT Purpose · PDPC · Privacy Data Type"]
+        HEADS --> EVENT["Evidence-linked event record"]
+        CAND --> EVENT
     end
-    APK --> DIS
-    APK -.-> UPLOAD
+    JSON --> CODE
+    JSON --> GRAPH
+    JSON --> CAND
 
-    subgraph S2["Dataset and learning"]
-        WEAK["Weak heuristic labels"]:::done --> DS["Existing ADPPG dataset tooling<br/><i>App-grouped splits and annotation support</i>"]:::done
-        DS --> RGCN["ConVGNN baseline: RGCN<br/><i>Practice and Purpose heads</i>"]:::done --> PRED["Per-flow PAcT predictions"]:::done
-        DS -.-> ADPAC["Annotated Dataset of Privacy Actions<br/><i>ADPAc: data type, practice, purpose, provenance</i>"]:::planned
-        ICL["LLM-assisted annotation<br/><i>In-context learning on PRCS + PPG</i>"]:::planned -.-> ADPAC
-        ADPAC -.-> VAR["ConVGNN GRU and ConVGNN Attention"]:::planned
-        HUMAN["Human PAcT reference labels<br/><i>400 held-out flows; two annotators</i>"]:::planned
+    subgraph B["Stage B — PRCS–PPG to Privacy Caption (proposed)"]
+        SRC["PRCS embedding → Source GRU"] --> ATT["Separate PRCS and event-masked PPG attention"]
+        GNN["PPG embedding → Two graph-convolution layers"] --> ATT
+        DEC["Event-conditioned decoder GRU"] --> ATT
+        ATT --> CAP["Generate one caption per selected event"]
+        CAP --> CHECK["Existing grounding check<br/>Proposed event-record validation"]
+        CHECK --> OUT["Privacy caption + evidence IDs + review status"]
     end
-    EV --> DS
-    EV -.-> ICL
-    EV -.-> HUMAN
+    JSON --> SRC
+    JSON --> GNN
+    EVENT --> DEC
+    EVENT --> ATT
+    EVENT --> CHECK
+    OUT --> DISC["Aggregate supported findings into labels and draft notices"]
 
-    subgraph S3["Generation and disclosure"]
-        CAP["Privacy Element Generation <br/><i>NMT Model (Privacy Caption)/ Classification Model (Privacy Nutrition Labels): Models receives predicted labels and code/graph evidence</i>"]:::done --> GRD["Grounding check<br/><i>Flag unsupported claims</i>"]:::done
-        GRD --> POL["Draft privacy notice and policy<br/><i>Existing GDPR and CCPA mappings</i>"]:::done
-        GRD --> NUT["Privacy Nutrition Label (PNLb)<br/><i>Privacy Nutrition Facts viewer</i>"]:::done
-        GRD -.-> MAP["Expanded disclosure mapping<br/><i>PDPC, Google Play, Apple, GDPR, CCPA/CPRA</i>"]:::planned
-        MAP -.-> CHECK["Cross-disclosure consistency checks"]:::planned
-        CHECK -.-> REVIEW["Developer review<br/><i>Approve, correct, or reject</i>"]:::planned
-        DIFF["APK version comparison"]:::planned -.-> REVIEW
-    end
-    EV --> CAP
-    PRED --> CAP
-    EV -.-> MAP
-    EV -.-> DIFF
-
-    subgraph S4["Evaluation"]
-        MATRIX["Experiment matrix<br/><i>2×2 ablation, baselines, four caption conditions</i>"]:::done
-        MATRIX -.-> SCORE["Held-out classification evaluation"]:::planned
-        MATRIX -.-> RATE["Blind expert caption rating"]:::planned
-        STUDY["Developer user study<br/><i>Subject to IRB approval</i>"]:::planned
-    end
-    RGCN --> MATRIX
-    CAP --> MATRIX
-    HUMAN -.-> SCORE
-    REVIEW -.-> STUDY
+    JSON -.-> BASE["Existing baselines: PAcT R-GCN and template/LLM caption providers"]
+    JSON -.-> DS["Dataset: existing ADPPG tooling → proposed ADPAc annotations"]
+    DS -. "Training and evaluation; not inference input" .-> HEADS
+    DS -. "Reviewed events and reference captions for training/evaluation" .-> DEC
 
     classDef input fill:#1f2937,stroke:#60a5fa,color:#fff;
     classDef done fill:#064e3b,stroke:#34d399,color:#ecfdf5;
     classDef planned fill:#1f2937,stroke:#fbbf24,color:#fde68a,stroke-dasharray:5 3;
+    class APK input;
+    class APG,PPG,BASE,DISC done;
+    class JSON,CODE,GRAPH,CAND,FUSE,HEADS,EVENT,SRC,GNN,DEC,ATT,CAP,CHECK,OUT,DS planned;
+    style A fill:#f3f4f6,stroke:#d1d5db,color:#111827;
+    style B fill:#f3f4f6,stroke:#d1d5db,color:#111827;
 ```
 
-Green boxes denote implemented components. Dashed amber boxes denote planned work or evaluation awaiting human reference data. The experiment matrix is implemented; human-reference results are pending.
+Diagram legend: the rounded navy box is the input; green boxes are existing components; navy boxes with dashed amber borders are proposed components or proposed extensions to existing tooling. Light-gray panels group the two model stages.
+
+Stages A and B describe the proposed architecture, not functionality already available through the existing CLI. The implemented static-analysis components and baselines remain documented below. See **Proposed model architectures** for the JSON schema, training targets, and decoder details.
 
 ### 1. Ingest and analyze the APK
 
@@ -100,41 +95,123 @@ The PPG overlays the APG with sensitive sources and sinks, permissions, SDK attr
 
 ### 4. Classify and map privacy practices
 
-The current RGCN predicts PAcT practice and purpose. The expanded Graph2Seq design maps evidence-linked classifications to PDPC, Google Play Data Safety, Apple privacy labels, and selected GDPR and CCPA/CPRA concepts. These are separate schemas: a network sink does not by itself establish third-party sharing, sale, or advertising.
+The current R-GCN predicts PAcT practice and purpose. The proposed classifier produces four evidence-linked annotation fields per event. Downstream disclosure mapping is separate from classification: a network sink does not by itself establish third-party sharing, sale, or advertising. See the architecture below.
 
 ### 5. Annotate ADPAc
 
-The proposed in-context learning workflow prompts an LLM with a JSON record containing decompiled code keyed by class file name, the PRCS anchor, the correlated PPG, and evidence tags. The annotator identifies the personal information, permission-requiring API, practice, purpose, and evidence for each label. Track heuristic, LLM, human, and predicted labels separately. Preserve the prompt version and model identifier. Use `Other` for a supported label outside the taxonomy and `unknown` as an evidence status when no label is justified. Keep versions of the same app in the same split.
+The proposed in-context learning workflow prompts an LLM with a JSON record containing decompiled code keyed by class file name, the PRCS anchor, the correlated PPG, and evidence tags. The annotator identifies atomic events, personal information, the permission-requiring API, practice, purpose, applicable PDPC labels, and evidence for each annotation. Track heuristic, LLM, human, and predicted labels separately. Preserve the prompt version and model identifier. Use `Other` for a supported label outside the taxonomy and `insufficient_evidence` when a reviewed claim is unresolved and `not_assessed` when it has not been reviewed. Keep versions of the same app in the same split.
 
-### 6. Train and compare models
+### 6. Train the classifier and captioner
 
-| Model | Role |
-|---|---|
-| `ConVGNN` | Implemented relational graph convolutional network (RGCN) with multi-label Practice and Purpose heads. |
-| `ConVGNN GRU` | Proposed gated recurrent unit (GRU) variant for ordered evidence such as data-flow paths. |
-| `ConVGNN Attention` | Proposed attention variant for graph or path context, classification, and label-conditioned caption decoding. |
-
-Inputs are PRCS text or tokens and the correlated PPG represented by nodes and typed edges. Reference captions and labels can supervise or evaluate the decoder, but must not be used as classifier inputs on held-out apps. If earlier-stage drafts are used as inputs in a separate experiment, generate them from inference-time evidence and report that condition separately.
+Use the shared PRCS–PPG input contract and the two model architectures described below. Keep human reference annotations and captions out of inference inputs. The existing R-GCN and template/hosted LLM providers remain baselines; the expanded classifier and neural captioner are proposed.
 
 ### 7. Generate and validate disclosures
 
-Give the caption generator the predicted practice and purpose, available data-type tags, APIs, and taint path. Flag unsupported claims about data, recipients, or purposes. Aggregate supported findings into labels and draft notices. The planned consistency checks compare APK findings with the privacy policy, store disclosures, and developer documentation. Record unresolved topics rather than guessing; legal bases, retention periods, deletion procedures, and server-side behavior may require evidence beyond the APK.
+Generate one privacy caption per supported event. Validate each caption against its event record before aggregating supported findings into nutrition labels and draft notices. Flag unresolved or conflicting claims rather than guessing. Legal bases, retention periods, deletion procedures, and server-side behavior may require evidence beyond the APK. The planned consistency checks compare APK findings with policies, store disclosures, and developer documentation.
 
 ### 8. Review and maintain disclosures
 
 The planned developer workflow supports approval, correction, and rejection before publication. APK version comparison flags changes to sources, sinks, SDKs, endpoints, or supported practices and retains the evidence behind each decision.
 
+## Proposed model architectures
+
+### Shared JSON input
+
+Both models start from the same external input. The following is an illustrative schema, not a new CLI contract. `node_order` defines matrix rows (source) and columns (target). Use one binary matrix per relation when multiple directed edge types can connect the same pair; convert the matrices to sparse edge indices and relation IDs for training. If the available matrix is binary and AST-only, use an AST-only baseline and do not infer missing data-flow edges.
+
+```json
+{
+  "sample_id": "app_001_prcs_017",
+  "prcs": {
+    "text": "location = locationManager.getLastKnownLocation(provider);",
+    "anchor_node_ids": ["n1"]
+  },
+  "ppg": {
+    "nodes": [
+      {"id": "n1", "kind": "CallExpression", "token": "getLastKnownLocation"},
+      {"id": "n2", "kind": "CallExpression", "token": "renderUserPosition"}
+    ],
+    "node_order": ["n1", "n2"],
+    "edge_matrices": {"TAINT_FLOW": [[0, 1], [0, 0]]}
+  }
+}
+```
+
+### Stage A: Multi-task machine classification
+
+```mermaid
+flowchart LR
+    J["PRCS + PPG JSON"] --> C["PRCS tokens → code encoder"]
+    J --> G["PPG nodes + typed edges → R-GCN"]
+    J --> E["Propose candidate events from anchors and evidence paths"]
+    E --> P["Pool graph-node states for each event"]
+    G --> P
+    P --> F["Fuse event graph embedding and PRCS embedding"]
+    C --> F
+    F --> A["PAcT Practice"]
+    F --> B["PAcT Purpose"]
+    F --> D["PDPC"]
+    F --> T["Privacy Data Type"]
+    A --> R["Evidence-linked event record"]
+    B --> R
+    D --> R
+    T --> R
+    E --> R
+```
+
+| Head | Output and supervision |
+|---|---|
+| PAcT Practice | One of four labels per atomic event; softmax and cross-entropy. Separate distinct operations such as reading and transferring data. |
+| PAcT Purpose | Four independent sigmoid outputs; multi-label binary cross-entropy. Emit only supported purposes or an unresolved evidence status. |
+| PDPC | Twelve independent sigmoid outputs; multi-label binary cross-entropy. Code-only inputs may not support policy-level categories such as Privacy Contact Information or Policy Change. |
+| Privacy Data Type | Eleven independent sigmoid outputs; multi-label binary cross-entropy. Retain supported fine-grained values, such as latitude, in the event record. |
+
+Mask unassessed targets instead of treating them as negatives. Keep `Other` separate from `insufficient_evidence`. Each event record carries its ID, labels, concrete supported facts, label-level evidence IDs, and provenance. Recipient, condition, and specific purpose details come from evidence extraction or review; the four classification heads do not establish those facts by themselves.
+
+### Stage B: PRCS–PPG to Privacy Caption
+
+This proposed graph-to-sequence model adapts LeClair et al.'s dual-attention ConvGNN–GRU model [8]. It uses the same JSON evidence plus the selected event record produced internally by Stage A.
+
+```mermaid
+flowchart LR
+    J["PRCS + PPG JSON"] --> C["PRCS embedding → Source GRU"]
+    J --> G["PPG node embedding → two graph-convolution layers"]
+    J --> R["Stage A: selected event record"]
+    C --> I["Initialize decoder from source state + event embedding"]
+    R --> I
+    I --> D["Decoder GRU"]
+    T["Previous caption tokens → caption embedding"] --> D
+    C --> A["PRCS attention"]
+    G --> B["Event-masked graph attention"]
+    R --> B
+    D --> A
+    D --> B
+    A --> F["Fuse both contexts with decoder state"]
+    B --> F
+    D --> F
+    F --> N["Predict next token"]
+    N -. "Until end token" .-> T
+    N --> V["Validate completed caption"]
+    R --> V
+    V --> O["Caption + per-claim evidence IDs + review status"]
+```
+
+- Use a standard ConvGNN for the AST-only baseline and an R-GCN for the typed PPG variant. Preserve the post-graph GRU when reproducing the original baseline; the updated model attends directly to graph-node states. Two layers are a starting point, not a substitute for including relevant interprocedural paths.
+- Train on `(PRCS + PPG, reviewed event record, human-written caption)` triples. Supply shifted reference caption tokens during training; at inference, start with a beginning-of-caption token and feed predictions back until the end token. No reference caption is required in inference JSON.
+- Generate one caption per selected event. Omit unsupported purposes, recipients, and conditions. Copy evidence references from the event record, not from attention weights. If validation fails, use a supported-fields template or route the output for review.
+- Example: an access call alone may support “The app can access your device’s location.” Add a map-related purpose only if the graph and event record support the link from the location value to the map use. Report static evidence as potential behavior, not confirmed runtime execution.
+
 ## Taxonomies
 
 ### PAcT: practice and purpose
 
-Both dimensions are multi-label. Assign multiple labels only when each has evidence.
+The existing baseline treats both dimensions as multi-label. The proposed event-level classifier assigns one Practice per atomic event and allows multiple Purpose labels only when each has evidence.
 
 | Dimension | Label | Working definition |
 |---|---|---|
 | Practice | Processing | Uses or transforms personal data on the device. |
 | Practice | Collecting | Reads or gathers personal data. |
-| Practice | Sharing | Transfers personal data to a server, third party, or another component. Record the recipient and boundary separately. |
+| Practice | Sharing | Transfers personal data across a boundary defined in the annotation codebook. Record the recipient and boundary separately; an internal component transfer does not by itself establish third-party sharing. |
 | Practice | Other | Supported practice outside the listed classes. |
 | Purpose | Functionality | Supports an app feature. |
 | Purpose | Advertisement | Supports advertising or ad targeting. |
@@ -273,6 +350,7 @@ Results are pending the locked human test set. Weak and LLM labels are not treat
 - **Human annotation.** Target 400 flows from a held-out app. Two annotators label the same 100 flows, then each labels 150 additional flows. Calibrate on 20 flows outside the test set. Report Cohen's kappa before adjudication. A single-app test does not measure cross-app generalization.
 - **Classification.** Report per-label precision, recall, and F1, plus micro and macro F1 per head. Run a 2×2 ablation of privacy overlay and code tokens with five seeds, 95% intervals, and a paired bootstrap comparison against the full model. Compare with rule-based and TF-IDF baselines.
 - **Captioning.** Compare four conditions on 60 flows: code only; code plus APIs; code plus taint path; and code plus taint path plus predicted labels. Two blinded experts rate accuracy, completeness, and clarity. Report unsupported claims separately from omissions.
+- **Proposed model comparison.** Compare rules, PRCS-only TF-IDF, PPG-only R-GCN, and the fused classifier on app-grouped splits. Report per-head F1 and end-to-end event accuracy separately from classification on known event boundaries. For captions, compare event-to-template, PRCS-only GRU, AST ConvGNN–GRU, typed PPG ConvGNN–GRU, and the event-conditioned variant. Compare typed and untyped edges on the same graph with other inputs held fixed; evaluate conditioning with both human-verified and predicted events. Report claim precision, supported-fact coverage, unsupported-claim rate, and evidence traceability.
 - **Disclosure validation.** Test evidence links, platform mappings, and reviewer-confirmed APK-version alerts once the expanded workflow is available.
 - **Provenance.** Record the locked test set, label source, prompt or configuration version, seed, and code revision in experiment manifests. A developer study is planned subject to IRB approval.
 
@@ -286,11 +364,11 @@ Static analysis identifies possible behavior, not whether a path ran in a partic
 |---|---|
 | APK adapter, APG, privacy overlay, flow slicing, optional Neo4j | Implemented |
 | ADPPG weak-label tooling and app-grouped splits | Implemented |
-| RGCN, predicted-label captioning, and grounding checks | Implemented |
+| PAcT R-GCN, template/hosted LLM caption providers, and grounding checks | Implemented baselines |
 | Draft GDPR/CCPA notice, Nutrition Facts viewer, read-only research site | Implemented |
 | Experiment matrix | Implemented; human-reference results pending |
 | Expanded ADPAc schema, ICL annotation, and label provenance | Proposed extension |
-| GRU and attention variants, expanded data-type and PDPC outputs | Planned |
+| Fused four-head PRCS–PPG classifier and event-conditioned ConvGNN–GRU captioner | Proposed; not yet implemented |
 | Web APK upload, cross-disclosure checks, developer review, APK diffs | Planned |
 | Human test labels, blind expert ratings, developer study | Planned; developer study subject to IRB approval |
 
@@ -303,6 +381,8 @@ Static analysis identifies possible behavior, not whether a path ran in a partic
 5. Alon et al. *code2seq: Generating Sequences from Structured Representations of Code.* ICLR, 2019.
 6. Rasthofer et al. *A Machine-learning Approach for Classifying and Categorizing Android Sources and Sinks.* NDSS, 2014.
 7. Schlichtkrull et al. *Modeling Relational Data with Graph Convolutional Networks.* ESWC, 2018.
+
+8. LeClair et al. *Improved Code Summarization via a Graph Neural Network.* ICPC, 2020. DOI: 10.1145/3387904.3389268.
 
 ## Team
 
