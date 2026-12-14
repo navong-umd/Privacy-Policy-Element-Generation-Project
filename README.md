@@ -32,9 +32,9 @@ flowchart TD
     APK(["Android APK<br/>Local file, AndroZoo"]):::input
 
     subgraph S1["Static analysis"]
-        DIS["APK disassembly<br/><i>Androguard</i>"]:::done --> APG["App Property Graph<br/><i>AST + MCG + ICFG + DDG; CSV export</i>"]:::done
-        KB["Android privacy knowledge base<br/><i>SuSi, curated APIs, personal-data mappings, SDK catalog</i>"]:::done --> PPG
-        APG --> PPG["Privacy Property Graph<br/><i>Sources, sinks, taint, permissions, SDKs, LINDDUN</i>"]:::done
+        DIS["APK disassembly<br/><i>Androguard</i>"]:::done --> APG["App Property Graph (APG)<br/><i>AST + MCG + ICFG + DDG; jSON/CSV export</i>"]:::done
+        KB["Android privacy knowledge base<br/><i>SuSi, curated Permission Requiring APIs, personal-data mappings, SDK catalog</i>"]:::done --> PPG
+        APG --> PPG["Privacy Property Graph (PPG)<br/><i>Sources, sinks, taint, permissions, SDKs, LINDDUN</i>"]:::done
         PPG -.-> NEO["Neo4j graph inspection<br/><i>Optional; Cypher queries</i>"]:::done
         PPG --> EV["Per-flow evidence extraction<br/><i>Permission-requiring code context, correlated PPG slice, provenance</i>"]:::done
         UPLOAD["Web-based APK ingestion"]:::planned -.-> DIS
